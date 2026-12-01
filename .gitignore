@@ -10,6 +10,7 @@
 .phpactor.json
 .phpunit.result.cache
 /.codex
+/.deploy/
 /.cursor/
 /.claude/
 /.idea

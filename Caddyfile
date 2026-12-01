@@ -2,6 +2,7 @@
 	{$CADDY_GLOBAL_OPTIONS:auto_https off}
 
 	admin {$CADDY_SERVER_ADMIN_HOST:localhost}:{$CADDY_SERVER_ADMIN_PORT:2019}
+	metrics
 
 	frankenphp {
 		worker {
@@ -33,6 +34,7 @@
 	}
 
 	header -X-Powered-By
+	header X-Deployment-Release "{$DEPLOY_RELEASE:development}"
 
 	route {
 		root * "{$APP_PUBLIC_PATH:/var/www/public}"

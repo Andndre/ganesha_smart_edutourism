@@ -1,0 +1,135 @@
+# Used by deploy.sh with docker-compose.yml (Compose >= 2.24.4).
+x-release-environment: &release-environment
+  OCTANE_SERVER: frankenphp
+  OCTANE_WORKERS: ${OCTANE_WORKERS:-8}
+  OCTANE_MAX_REQUESTS: ${OCTANE_MAX_REQUESTS:-500}
+  OCTANE_STATE_FILE: /tmp/octane-server-state.json
+  REDIS_CLIENT: phpredis
+  REDIS_QUEUE_RETRY_AFTER: 150
+  DEPLOY_PREPARE: "true"
+  DEPLOYMENT_HEALTH_CHECKS: "true"
+
+x-release-health: &release-health
+  test: [CMD, curl, --fail, --silent, --max-time, "5", -H, "Accept: application/json", "http://127.0.0.1/up"]
+  interval: 5s
+  timeout: 6s
+  retries: 3
+  start_period: 60s
+
+services:
+  penglipuran-app:
+    profiles: [legacy]
+
+  penglipuran-blue:
+    extends:
+      file: docker-compose.yml
+      service: penglipuran-app
+    profiles: [deployment]
+    build: !reset null
+    image: ${DEPLOY_BLUE_IMAGE:-penglipuran:uninitialized}
+    container_name: ${COMPOSE_PROJECT_NAME:-penglipuran}-blue
+    labels: !override
+      traefik.enable: "false"
+    depends_on: !reset []
+    ports: !reset []
+    environment:
+      <<: *release-environment
+      DEPLOY_RELEASE: ${DEPLOY_BLUE_RELEASE:-uninitialized}
+    volumes: !override
+      - ${DEPLOY_BLUE_ENV:-./.env}:/var/www/.env:ro
+      - penglipuran-storage:/var/www/storage
+      - penglipuran-blue-framework:/var/www/storage/framework
+    healthcheck: *release-health
+    stop_grace_period: 310s
+
+  penglipuran-green:
+    extends:
+      file: docker-compose.yml
+      service: penglipuran-app
+    profiles: [deployment]
+    build: !reset null
+    image: ${DEPLOY_GREEN_IMAGE:-penglipuran:uninitialized}
+    container_name: ${COMPOSE_PROJECT_NAME:-penglipuran}-green
+    labels: !override
+      traefik.enable: "false"
+    depends_on: !reset []
+    ports: !reset []
+    environment:
+      <<: *release-environment
+      DEPLOY_RELEASE: ${DEPLOY_GREEN_RELEASE:-uninitialized}
+    volumes: !override
+      - ${DEPLOY_GREEN_ENV:-./.env}:/var/www/.env:ro
+      - penglipuran-storage:/var/www/storage
+      - penglipuran-green-framework:/var/www/storage/framework
+    healthcheck: *release-health
+    stop_grace_period: 310s
+
+  penglipuran-gateway:
+    image: caddy:2-alpine
+    profiles: [deployment]
+    container_name: ${COMPOSE_PROJECT_NAME:-penglipuran}-gateway
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:-penglipuran}-gateway.rule=Host(`${APP_DOMAIN:-penglipuran.digowave.com}`) && !PathPrefix(`/app`)"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:-penglipuran}-gateway.priority=1000"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:-penglipuran}-gateway.entrypoints=websecure"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:-penglipuran}-gateway.tls.certresolver=letsencrypt"
+      - "traefik.http.services.${COMPOSE_PROJECT_NAME:-penglipuran}-gateway.loadbalancer.server.port=80"
+    volumes:
+      - ./.deploy/gateway:/etc/caddy:ro
+      - ./.deploy/assets:/srv/assets:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/__gateway_health"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    mem_limit: 128m
+    cpus: 0.5
+    networks: [penglipuran-network]
+
+  penglipuran-queue:
+    build: !reset null
+    image: ${DEPLOY_QUEUE_IMAGE:-penglipuran:uninitialized}
+    environment:
+      REDIS_CLIENT: phpredis
+      REDIS_QUEUE_RETRY_AFTER: 150
+      DEPLOY_PREPARE: "true"
+    volumes: !override
+      - ${DEPLOY_QUEUE_ENV:-./.env}:/var/www/.env:ro
+      - penglipuran-storage:/var/www/storage
+      - penglipuran-queue-framework:/var/www/storage/framework
+    stop_grace_period: 120s
+
+  penglipuran-reverb:
+    build: !reset null
+    image: ${DEPLOY_REVERB_IMAGE:-penglipuran:uninitialized}
+    environment:
+      REDIS_CLIENT: phpredis
+      DEPLOY_PREPARE: "true"
+    volumes: !override
+      - ${DEPLOY_REVERB_ENV:-./.env}:/var/www/.env:ro
+      - penglipuran-storage:/var/www/storage
+      - penglipuran-reverb-framework:/var/www/storage/framework
+
+  penglipuran-db:
+    healthcheck:
+      test: [CMD, mysqladmin, ping, --host=127.0.0.1, --silent]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  penglipuran-redis:
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+volumes:
+  penglipuran-blue-framework:
+  penglipuran-green-framework:
+  penglipuran-queue-framework:
+  penglipuran-reverb-framework:

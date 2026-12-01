@@ -7,6 +7,37 @@ on:
     branches: ["main"]
 
 jobs:
+  deployment-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check deployment Python types (strict)
+        run: npx --yes pyright@1.1.414
+      - name: Validate deployment shell scripts
+        run: |
+          bash -n deploy.sh docker-entrypoint.sh
+          shellcheck deploy.sh docker-entrypoint.sh
+      - name: Validate production Compose
+        run: |
+          cp .env.example .env
+          docker compose --profile '*' -f docker-compose.yml -f docker-compose.production.yml config --quiet
+      - name: Test deployment and real gateway cutovers
+        env:
+          DEPLOY_DOCKER_TESTS: "1"
+        run: python3 -m unittest discover -s tests/Deployment -p 'test_*.py' -v
+      - name: Build production image and validate FrankenPHP configuration
+        run: |
+          docker build --load -t penglipuran-ci .
+          docker run --rm --entrypoint frankenphp penglipuran-ci adapt --config /var/www/Caddyfile --adapter caddyfile --validate > /dev/null
+      - name: Simulate real Octane workers and shared sessions
+        env:
+          DEPLOY_APPLICATION_IMAGE: penglipuran-ci
+        run: python3 -m unittest discover -s tests/Deployment -p 'test_application_integration.py' -v
+
   laravel-tests:
     runs-on: ubuntu-latest
 
@@ -18,7 +49,7 @@ jobs:
       - name: Copy .env
         run: php -r "file_exists('.env') || copy('.env.example', '.env');"
       - name: Install Dependencies
-        run: composer update -q --no-ansi --no-interaction --no-scripts --no-progress
+        run: composer install -q --prefer-dist --no-ansi --no-interaction --no-scripts --no-progress
       - name: Install Node Dependencies
         run: npm ci
       - name: Build Assets
