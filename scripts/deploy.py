@@ -382,6 +382,7 @@ class Deployment:
             values = [float(line.rsplit(" ", 1)[-1]) for line in result.stdout.splitlines()
                       if line.startswith("caddy_http_requests_in_flight{")]
             if not values:
+                print(f"Metrik request {service} belum tersedia; container tetap hidup.", flush=True)
                 return False
             quiet = quiet + 1 if all(value == 0 for value in values) else 0
             if quiet == 3:
@@ -514,15 +515,12 @@ class Deployment:
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             container = self.container(service)
-            if not container or container["RestartCount"]:
+            if not container or not container["State"]["Running"] or container["RestartCount"]:
                 break
-            process = self.exec(service, "cat", "/proc/1/comm", check=False)
-            if process and process.returncode == 0 and process.stdout.strip() == "php":
-                if role == "reverb":
-                    port = self.exec(service, "php", "-r", '$s=@fsockopen("127.0.0.1",8081);exit($s?0:1);', check=False)
-                    if not port or port.returncode:
-                        time.sleep(2)
-                        continue
+            health = container["State"].get("Health")
+            if not health or health["Status"] == "unhealthy":
+                break
+            if health["Status"] == "healthy":
                 self.save()
                 return
             time.sleep(2)

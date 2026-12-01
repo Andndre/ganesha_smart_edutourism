@@ -100,6 +100,18 @@ services:
       - penglipuran-storage:/var/www/storage
       - penglipuran-queue-framework:/var/www/storage/framework
     stop_grace_period: 120s
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - >-
+          exit(trim(file_get_contents('/proc/1/comm')) === 'php'
+          && str_contains(str_replace(chr(0), ' ', file_get_contents('/proc/1/cmdline')), 'artisan queue:work') ? 0 : 1);
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
   penglipuran-reverb:
     build: !reset null
@@ -111,6 +123,19 @@ services:
       - ${DEPLOY_REVERB_ENV:-./.env}:/var/www/.env:ro
       - penglipuran-storage:/var/www/storage
       - penglipuran-reverb-framework:/var/www/storage/framework
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - >-
+          exit(trim(file_get_contents('/proc/1/comm')) === 'php'
+          && str_contains(str_replace(chr(0), ' ', file_get_contents('/proc/1/cmdline')), 'artisan reverb:start')
+          && (bool) @stream_socket_client('tcp://127.0.0.1:8081', timeout: 2) ? 0 : 1);
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
   penglipuran-db:
     healthcheck:
