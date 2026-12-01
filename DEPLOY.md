@@ -65,13 +65,18 @@ ORS_BASE_URL=http://penglipuran-ors:8082
 
 ### 4. Jalankan Script Deployment Otomatis
 Kami telah menyediakan script `deploy.sh` yang akan otomatis:
-- Mendownload peta OSM regional Bali terbaru untuk rute pejalan kaki.
-- Membuild images Docker untuk Laravel & Nginx.
-- Menjalankan seluruh container (termasuk Redis dan layanan lainnya).
-- Menunggu database MySQL siap.
-- Membuat Application Key (`APP_KEY`) baru jika belum ada.
-- Menjalankan migrasi database.
-- Melakukan optimasi cache Laravel (config, route, view).
+- Menarik kode dengan `git pull --ff-only` dan mendeteksi perubahan dari rilis terakhir.
+- Membuild image FrankenPHP dengan cache dependency jika aplikasi berubah.
+- Menjalankan migrasi pending dan menyiapkan cache pada slot aplikasi yang tidak aktif.
+- Memeriksa database, Redis, halaman, dan aset sebelum memindahkan trafik melalui gateway Caddy.
+- Menunggu request versi lama selesai, lalu menghentikan container tersebut.
+- Memperbarui queue/Reverb sesuai perubahan backend; layanan infrastruktur yang tidak berubah tetap berjalan.
+
+Prasyarat VPS: Linux, Python 3.12+, Docker Compose 2.24.4+, `/usr/bin/flock`, Traefik yang sudah melayani domain, minimal 4 GiB RAM tersedia dan 5 GiB disk kosong. `APP_URL` harus dapat diakses dari VPS. Pengaturan development tetap memakai Compose lama; skrip produksi memakai `docker-compose.production.yml` dan konfigurasi runtime privat dalam `.deploy`.
+
+Saat pertama kali beralih dari skrip lama, jalankan `git pull --ff-only` terlebih dahulu, kemudian `bash deploy.sh`. Volume dan image layanan yang sudah berjalan diadopsi tanpa restart. Container legacy tetap hidup jika metriknya belum bisa memastikan bahwa request sudah selesai.
+
+Deploy aplikasi ditargetkan tanpa jeda HTTP. Pembaruan MySQL/Redis/gateway yang membutuhkan restart dapat menimbulkan jeda dan diberi keterangan pada keluaran skrip. Migrasi harus sudah diuji dengan versi aplikasi lama dan baru; rollback aplikasi tidak membalikkan database. Aset lama tetap disimpan agar halaman yang sudah terbuka tidak kehilangan CSS/JS.
 
 Jalankan perintah ini:
 ```bash
@@ -91,27 +96,30 @@ Jalankan perintah ini:
 ### Memeriksa Status Container
 Anda bisa melihat status container yang sedang berjalan langsung dari GUI **Docker Manager Hostinger** atau lewat terminal VPS:
 ```bash
-docker compose ps
+bash deploy.sh --status
 ```
 
 ### Melihat Log Aplikasi / Error
 Jika ada masalah, periksa log container:
 ```bash
 # Untuk semua container
-docker compose logs -f
+docker compose --project-directory . --profile '*' -f .deploy/compose.json logs -f
 
-# Untuk container aplikasi Laravel saja
-docker compose logs -f penglipuran-app
+# Pilih blue atau green sesuai slot aktif pada --status
+docker compose --project-directory . --profile '*' -f .deploy/compose.json logs -f penglipuran-blue
 
 # Untuk container OpenRouteService saja
-docker compose logs -f penglipuran-ors
+docker compose --project-directory . --profile '*' -f .deploy/compose.json logs -f penglipuran-ors
 ```
 
 ### Masuk ke dalam Container (Tinker / Perintah Artisan)
 Jika Anda ingin menjalankan perintah artisan secara manual:
 ```bash
-docker compose exec penglipuran-app php artisan tinker
+# Ganti blue dengan green jika slot aktif adalah green
+docker compose --project-directory . --profile '*' -f .deploy/compose.json exec penglipuran-blue php artisan tinker
 ```
+
+Untuk memulihkan rilis aplikasi sebelumnya: `bash deploy.sh --rollback`. Jangan jalankan `docker compose up/down` dari Docker Manager untuk update rutin; gunakan skrip agar gateway dan layanan yang tidak berubah tetap hidup. Snapshot environment di `.deploy` berisi rahasia dan tidak boleh dipublikasikan atau dimasukkan ke Git.
 
 ---
 
@@ -186,11 +194,11 @@ Di VPS, semua dijalankan di dalam Docker Compose agar jalannya stabil dan tidak 
      ./deploy.sh
      ```
      *Apa yang terjadi saat `./deploy.sh` dijalankan ulang?*
-     - Docker akan mendeteksi perubahan file dan membuild ulang Docker image untuk aplikasi Anda (Vite otomatis memcompile ulang asset CSS & JS di dalam container).
-     - Container `penglipuran-app` dan `penglipuran-queue` akan dimatikan sebentar lalu dijalankan kembali dengan image terbaru.
+     - Perubahan aplikasi menghasilkan image baru; perubahan dokumentasi/tes saja tidak memicu build.
+     - Slot `blue`/`green` yang baru disiapkan dan diperiksa sebelum gateway mengalihkan trafik. Perubahan Blade/CSS tidak memperbarui queue/Reverb.
      - Database MySQL **tetap aman** karena datanya disimpan di volume persisten.
-     - Migrasi database baru akan otomatis dijalankan jika ada penambahan tabel baru (`php artisan migrate --force`).
-     - Cache Laravel akan dibersihkan dan dibuat ulang secara otomatis untuk mempercepat performa.
+     - Laravel menjalankan migrasi yang pending secara otomatis. Jika migrasi atau kesiapan gagal, trafik tidak dialihkan.
+     - Cache Laravel dibuat pada container baru. Jika verifikasi setelah perpindahan gagal, skrip mengembalikan routing sebelumnya.
 
 ---
 

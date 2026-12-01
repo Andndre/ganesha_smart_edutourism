@@ -2,7 +2,7 @@
 FROM node:20-alpine AS node-builder
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
 RUN npm run build
 
@@ -41,18 +41,15 @@ WORKDIR /var/www
 # Configure git safe directory to prevent dubious ownership warnings
 RUN git config --global --add safe.directory /var/www
 
-# Copy existing application directory contents
-COPY . .
-
-# Copy built assets from node-builder stage
-COPY --from=node-builder /app/public/build /var/www/public/build
-
-# Install PHP dependencies (retry up to 3x for transient GitHub CDN failures)
+# Cache dependencies independently of application and Blade changes.
 ENV COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_MEMORY_LIMIT=-1
-RUN composer install --no-dev --optimize-autoloader --no-interaction \
-    || composer install --no-dev --optimize-autoloader --no-interaction \
-    || composer install --no-dev --optimize-autoloader --no-interaction
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --prefer-dist --no-interaction --no-scripts --no-autoloader
+
+COPY . .
+COPY --from=node-builder /app/public/build /var/www/public/build
+RUN composer dump-autoload --no-dev --optimize --no-interaction
 
 # Configure PHP upload limits & OPcache JIT for high-concurrency Octane workers
 COPY Caddyfile /etc/frankenphp/Caddyfile
@@ -81,3 +78,4 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 80
 ENTRYPOINT ["docker-entrypoint.sh"]
+CMD []
