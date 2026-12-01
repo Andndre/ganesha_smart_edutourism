@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -38,11 +39,13 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.succeeded = False
         self.addCleanup(self.cleanup)
         self.docker("network", "create", self.project)
-        for suffix in ("storage", "blue", "green"):
+        for suffix in ("storage", "blue", "green", "queue", "reverb", "wrong-queue", "wrong-reverb"):
             name = self.project + "-" + suffix
             self.docker("volume", "create", "--label", "ganesha.deployment-test=" + self.project, name)
             self.volumes.append(name)
         (self.root / "scripts").mkdir()
+        for file in ("docker-compose.yml", "docker-compose.production.yml"):
+            shutil.copyfile(ROOT / file, self.root / file)
         shutil.copyfile(ROOT / "scripts/deploy-gateway.Caddyfile", self.root / "scripts/deploy-gateway.Caddyfile")
         routes = (ROOT / "routes/web.php").read_text(encoding="utf-8")
         routes += r'''
@@ -87,6 +90,8 @@ class ApplicationIntegrationTests(unittest.TestCase):
             "DEPLOYMENT_HEALTH_CHECKS": "true",
         }
         (self.root / ".env").write_text("\n".join(key + "=" + value for key, value in environment.items()) + "\n")
+        with patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": self.project}):
+            self.subject.render()
         self.start("redis", "redis:7-alpine", ["--memory", "96m"], ["redis-server", "--save", "", "--appendonly", "no"])
         self.subject.wait_service("penglipuran-redis")
         subprocess.run([
@@ -137,6 +142,50 @@ class ApplicationIntegrationTests(unittest.TestCase):
     def fetch(self, path: str) -> tuple[int, str, bytes]:
         with cast(HTTPResponse, urllib.request.urlopen(self.url + path, timeout=15)) as response:
             return response.status, response.headers.get("X-Deployment-Release", ""), response.read()
+
+    def start_worker(self, role: deploy.Role, command: list[str] | None = None) -> str:
+        name = role if command is None else "wrong-" + role
+        service = self.subject.model["services"]["penglipuran-" + role]
+        health = cast(list[str], service["healthcheck"]["test"])
+        self.assertEqual("CMD", health[0])
+        self.start(name, self.image, [
+            "--memory", "256m", "--env-file", str(self.root / ".env"),
+            "-e", "DEPLOY_PREPARE=true", "-e", "QUEUE_CONNECTION=redis",
+            "-e", "REVERB_APP_ID=simulation", "-e", "REVERB_APP_KEY=simulation-key",
+            "-e", "REVERB_APP_SECRET=simulation-secret",
+            "--health-cmd", shlex.join(health[1:]), "--health-interval", "1s",
+            "--health-timeout", "5s", "--health-retries", "1", "--health-start-period", "5s",
+            "-v", str(self.root / ".env") + ":/var/www/.env:ro",
+            "-v", self.project + "-storage:/var/www/storage",
+            "-v", self.project + "-" + name + ":/var/www/storage/framework",
+        ], command if command is not None else cast(list[str], service["command"]))
+        return self.project + "-" + name
+
+    def wait_health(self, name: str, status: str) -> None:
+        deadline = time.monotonic() + 45
+        state: deploy.JsonObject = {}
+        while time.monotonic() < deadline:
+            state = json.loads(self.docker("inspect", name))[0]["State"]
+            if state.get("Health", {}).get("Status") == status:
+                self.assertTrue(state["Running"])
+                return
+            time.sleep(0.5)
+        self.fail(f"{name} did not become {status}: {state}")
+
+    def test_role_healthchecks_accept_real_workers_and_reject_wrong_commands_or_ports(self) -> None:
+        for role in ("queue", "reverb"):
+            self.wait_health(self.start_worker(role), "healthy")
+        wrong_queue = self.start_worker("queue", ["php", "-r", "sleep(120);"])
+        wrong_reverb = self.start_worker("reverb", [
+            "php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8082",
+        ])
+        for name, role in ((wrong_queue, "queue"), (wrong_reverb, "reverb")):
+            self.wait_health(name, "unhealthy")
+            health = cast(list[str], self.subject.model["services"]["penglipuran-" + role]["healthcheck"]["test"])
+            result = subprocess.run(["docker", "exec", name, *health[1:]], capture_output=True)
+            self.assertNotEqual(0, result.returncode)
+        self.succeeded = True
+        print("Queue/Reverb role healthchecks: real workers healthy; wrong command and wrong port unhealthy.")
 
     def test_real_workers_preserve_sessions_and_requests_across_two_cutovers(self) -> None:
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))

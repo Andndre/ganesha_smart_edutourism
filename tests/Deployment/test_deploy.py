@@ -285,6 +285,51 @@ class ComposeConfigurationTests(unittest.TestCase):
             self.assertNotEqual(baseline["web"], subject.configuration_fingerprints(source)["web"])
 
 
+class WorkerReadinessTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.subject = deploy.Deployment(Path(temporary.name))
+        self.release: deploy.Release = {
+            "image": "sha256:worker", "release": "worker", "environment": "/worker/.env",
+            "fingerprints": {"web": "same", "backend": "same", "reverb": "same"},
+        }
+
+    def test_starting_workers_are_not_saved_until_docker_reports_healthy(self) -> None:
+        for role in ("queue", "reverb"):
+            with self.subTest(role=role):
+                containers = [{"State": {"Running": True, "Health": {"Status": status}}, "RestartCount": 0}
+                              for status in ("starting", "healthy")]
+                with patch.object(self.subject, "render"), patch.object(self.subject, "up"), \
+                        patch.object(self.subject, "container", side_effect=containers), \
+                        patch.object(self.subject, "save") as save, patch.object(deploy.time, "sleep") as sleep:
+                    self.subject.update_role(role, self.release)
+                sleep.assert_called_once_with(2)
+                save.assert_called_once_with()
+
+    def test_unhealthy_or_unchecked_workers_cannot_mark_the_deployment_successful(self) -> None:
+        for health in (None, {"Status": "unhealthy"}):
+            for role in ("queue", "reverb"):
+                with self.subTest(health=health, role=role):
+                    container = {"State": {"Running": True, "Health": health}, "RestartCount": 0}
+                    with patch.object(self.subject, "render"), patch.object(self.subject, "up"), \
+                            patch.object(self.subject, "container", return_value=container), \
+                            patch.object(self.subject, "save") as save:
+                        with self.assertRaises(deploy.DeployError):
+                            self.subject.update_role(role, self.release)
+                    save.assert_not_called()
+
+    def test_a_worker_readiness_timeout_is_reported_as_a_partial_deployment_failure(self) -> None:
+        container = {"State": {"Running": True, "Health": {"Status": "starting"}}, "RestartCount": 0}
+        with patch.object(self.subject, "render"), patch.object(self.subject, "up"), \
+                patch.object(self.subject, "container", return_value=container), \
+                patch.object(self.subject, "save") as save, patch.object(deploy.time, "sleep"), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 0, 121]):
+            with self.assertRaisesRegex(deploy.DeployError, "Web aktif, tetapi pembaruan queue gagal"):
+                self.subject.update_role("queue", self.release)
+        save.assert_not_called()
+
+
 class InfrastructureTests(unittest.TestCase):
     def test_unchanged_infrastructure_keeps_the_pinned_image_without_restart_or_pull(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
