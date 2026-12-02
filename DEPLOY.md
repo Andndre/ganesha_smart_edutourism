@@ -35,6 +35,8 @@ Simpan konfigurasi bersama di **Project Environment** Dokploy, lalu referensikan
 Pengaturan koneksi produksi saat migrasi:
 
 ```env
+APP_URL=https://smartedutourism.com
+GOOGLE_REDIRECT_URI=https://smartedutourism.com/auth/google/callback
 DB_HOST=wisata-penglipuran-db
 REDIS_HOST=wisata-penglipuran-redis
 REDIS_CLIENT=phpredis
@@ -74,7 +76,8 @@ Rollback aplikasi dilakukan melalui Dokploy. Rollback image tidak membatalkan mi
 - Reverb: periksa proses `artisan reverb:start` dan koneksi TCP ke port 8081.
 - Web memakai update order **Start First** dengan failure action **Rollback**.
 - Queue dan Reverb memakai **Stop First**; koneksi WebSocket dapat terputus dan tersambung kembali saat Reverb diperbarui.
-- Domain web `penglipuran.digowave.com` diarahkan ke port 80 melalui Traefik Dokploy.
+- Domain utama `smartedutourism.com` diarahkan ke web port 80 melalui Traefik Dokploy. HTTPS aktif; `www.smartedutourism.com` dan domain aplikasi sebelumnya memakai redirect permanen ke domain utama dengan path dan query tetap dipertahankan.
+- Google OAuth harus mengizinkan callback `https://smartedutourism.com/auth/google/callback`. Session browser tidak dibagi dengan domain lama, sehingga pengguna perlu login kembali.
 - Path `/app` diarahkan ke Reverb port 8081 dengan Strip Path nonaktif; prefix ini juga mencakup `/apps` untuk broadcast API.
 
 Scheduled Task pada Application web menjalankan perintah berikut setiap menit (`* * * * *`), timezone `Asia/Makassar`:

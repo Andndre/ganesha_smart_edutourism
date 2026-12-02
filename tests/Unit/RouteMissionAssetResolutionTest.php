@@ -16,7 +16,7 @@ class RouteMissionAssetResolutionTest extends TestCase
         Storage::disk('public')->put('mission_assets/sample.webp', 'fake webp content');
 
         // Original JPG does not exist, but URL references JPG
-        $jpgUrl = 'https://penglipuran.digowave.com/storage/mission_assets/sample.jpg';
+        $jpgUrl = 'https://smartedutourism.com/storage/mission_assets/sample.jpg';
         $resolved = RouteMission::resolveAssetUrl($jpgUrl);
 
         $this->assertStringContainsString('sample.webp', $resolved);
@@ -44,7 +44,7 @@ class RouteMissionAssetResolutionTest extends TestCase
             'title' => ['id' => 'Susun Foto', 'en' => 'Photo Puzzle'],
             'config' => [
                 'prompt' => ['id' => 'Susun gambar', 'en' => 'Assemble image'],
-                'image' => 'https://penglipuran.digowave.com/storage/mission_assets/puzzle.jpg',
+                'image' => 'https://smartedutourism.com/storage/mission_assets/puzzle.jpg',
                 'grid_size' => 3,
             ],
         ]);
