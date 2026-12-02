@@ -211,7 +211,7 @@ npm run i18n:write            # auto-translate missing keys via LibreTranslate a
 npm run i18n:cleanup-orphans  # remove unused keys
 ```
 
-Requires the LibreTranslate container running (`docker compose up -d libretranslate`).
+Requires a running LibreTranslate service reachable via the shell environment variable `LIBRETRANSLATE_URL` (default `http://localhost:5000`). The CLI does not start or stop containers.
 
 ---
 
@@ -422,8 +422,8 @@ Production is managed by Dokploy. See [`DEPLOY.md`](./DEPLOY.md) for the current
 - **Scheduler:** a Dokploy Scheduled Task on web runs `php /var/www/artisan schedule:run --no-interaction` every minute, timezone `Asia/Makassar`. Do not enable a second scheduler in host cron.
 - **Routing:** Traefik Dokploy handles HTTPS and forwards `/app` (including `/apps`) to Reverb. Web updates use Start First; queue/Reverb use Stop First.
 - **Persistent data:** existing production volumes are reused. ORS still bind-mounts `/var/www/wisata-penglipuran/openrouteservice/{config,files,graphs,logs}`. Do not delete those paths or run the local Compose stack against production data.
-- **Local development:** `docker-compose.yml` and `docker-compose.override.yml` remain available. Use separate local credentials and volumes.
-- **CI:** container build, entrypoint and Compose validation, Caddy validation, and an Octane smoke test with disposable SQLite/Redis data run alongside Laravel tests.
+- **Local development:** use Flock and local database/Redis services, plus Vite. The root Compose stack, devcontainer, and legacy Compose backup/restore scripts have been removed. The standalone ORS Compose remains in `openrouteservice/`.
+- **CI:** translation CLI tests, container build, entrypoint validation, Caddy validation, and an Octane smoke test with disposable SQLite/Redis data run alongside Laravel tests.
 
 For non-Docker local ORS, use `./start-ors.sh` and `./stop-ors.sh`.
 
@@ -436,15 +436,14 @@ Key variables from `.env.example`:
 | Variable | Purpose |
 |----------|---------|
 | `APP_URL` | Public URL of the app |
-| `APP_PORT` | Host port for the app in Docker (default `80`) |
 | `DB_CONNECTION` | `mysql` for dev/prod, `sqlite` for testing |
-| `DB_HOST` | `penglipuran-db` in Docker |
-| `CACHE_STORE`, `QUEUE_CONNECTION`, `SESSION_DRIVER` | Should be `redis` in Docker |
-| `REDIS_HOST` | `penglipuran-redis` in Docker |
+| `DB_HOST` | `127.0.0.1` locally; internal database hostname in Dokploy |
+| `CACHE_STORE`, `QUEUE_CONNECTION`, `SESSION_DRIVER` | Use `redis` with a running Redis service |
+| `REDIS_HOST` | `127.0.0.1` locally; `wisata-penglipuran-redis` in Dokploy |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth |
 | `REVERB_*` | WebSocket credentials |
-| `ORS_BASE_URL` | OpenRouteService URL (`http://penglipuran-ors:8082` in Docker) |
-| `LIBRETRANSLATE_URL` | Auto-translate service (`http://penglipuran-libretranslate:5000` in Docker) |
+| `ORS_BASE_URL` | `http://127.0.0.1:8080` locally; `http://wisata-penglipuran-ors:8082` in Dokploy |
+| `LIBRETRANSLATE_URL` | `http://localhost:5000` locally; internal LibreTranslate URL in Dokploy |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Default admin credentials for seeders |
 | `PENGLIPURAN_LAT`, `PENGLIPURAN_LON`, `PENGLIPURAN_ZOOM` | Default map center |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web Push notifications |

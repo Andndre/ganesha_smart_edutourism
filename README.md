@@ -338,13 +338,13 @@ Ketika menambah `__('Teks baru')` di blade/PHP **publik**, gunakan script otomat
 
 ```bash
 npm run i18n                    # dry-run: lihat string yang hilang & orphan keys
-npm run i18n:write             # auto-translate & tulis ke lang/*.json (butuh Docker)
+npm run i18n:write             # auto-translate & tulis ke lang/*.json (butuh LibreTranslate)
 npm run i18n:cleanup-orphans   # hapus unused keys dari lang files
 ```
 
 **Prasyarat:**
-- Docker running: `docker compose up -d libretranslate`
-- LibreTranslate menyediakan translasi ID ↔ EN secara lokal
+- LibreTranslate sudah berjalan dan menyediakan translasi ID ↔ EN.
+- Atur `LIBRETRANSLATE_URL` pada environment shell jika alamatnya berbeda dari `http://localhost:5000`. CLI tidak menyalakan atau menghentikan layanan.
 
 **Cara kerjanya:**
 1. Scan semua `__()` di `resources/`, `app/`, `routes/` **kecuali** dashboard folders

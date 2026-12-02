@@ -1,6 +1,6 @@
 # Deployment dengan Dokploy
 
-Produksi dikelola melalui Dokploy. `docker-compose.yml` dan `docker-compose.override.yml` di repository dipertahankan untuk development lokal.
+Produksi dikelola melalui Dokploy. Development lokal menggunakan Flock atau layanan lokal terpisah; Compose utama dan konfigurasi devcontainer sudah dihapus.
 
 ## Layanan produksi
 
@@ -26,11 +26,11 @@ Untuk queue dan Reverb, Command di Dokploy adalah `docker-entrypoint.sh`; Argume
 
 Untuk perubahan infrastruktur, edit dan deploy Compose `infrastructure` di Dokploy. Image saat migrasi menggunakan `pull_policy: never`; upgrade image dilakukan secara terpisah dan terencana.
 
-Jangan menjalankan stack Compose lokal di direktori deployment lama pada VPS. Stack tersebut memiliki container dan konfigurasi jaringan yang berbeda dari layanan Dokploy, tetapi dapat mengakses penyimpanan produksi yang sama.
+Jangan menjalankan stack Compose lama dari arsip pada VPS karena dapat mengakses penyimpanan produksi yang sama dengan layanan Dokploy.
 
 ## Environment
 
-Simpan kredensial melalui Environment Dokploy. Pertahankan `APP_KEY`, kredensial database, password Redis, serta kredensial Reverb yang sudah digunakan.
+Simpan konfigurasi bersama di **Project Environment** Dokploy, lalu referensikan secara eksplisit pada environment setiap service, misalnya `DB_HOST="${{project.DB_HOST}}"`. Pertahankan `APP_KEY`, kredensial database, password Redis, serta kredensial Reverb yang sudah digunakan. Password root MySQL hanya disimpan pada service infrastructure.
 
 Pengaturan koneksi produksi saat migrasi:
 
@@ -105,6 +105,8 @@ Backup sebelum migrasi tersimpan di `/root/penglipuran-backup-20261201-235149`. 
 
 ## Development lokal dan CI
 
-Compose lokal tetap dapat digunakan dengan environment development terpisah. Jangan gunakan kredensial atau volume produksi untuk pengujian.
+Gunakan Flock untuk aplikasi, PHP, MySQL, dan Redis lokal; jalankan `npm run dev` untuk aset. `.env.example` memakai alamat layanan lokal. ORS lokal tetap dapat dijalankan melalui `start-ors.sh` dan Compose terpisah di `openrouteservice/`. Jangan gunakan kredensial atau volume produksi untuk pengujian.
 
-CI menjalankan tes Laravel serta pemeriksaan container: sintaks dan ShellCheck entrypoint, validasi Compose lokal, build image, validasi Caddy, serta smoke test Octane dengan SQLite dan Redis sementara. CI tidak mengakses VPS atau database produksi.
+Sinkronisasi i18n memakai layanan LibreTranslate yang sudah berjalan pada `LIBRETRANSLATE_URL`. CLI tidak menyalakan atau menghentikan container. Script backup/restore Compose lama juga dihapus; kelola backup database melalui Dokploy dan pertahankan cadangan data yang sudah dibuat.
+
+CI menjalankan tes Laravel, tes CLI i18n, serta pemeriksaan container: sintaks dan ShellCheck entrypoint, build image, validasi Caddy, serta smoke test Octane dengan SQLite dan Redis sementara. CI tidak mengakses VPS atau database produksi.

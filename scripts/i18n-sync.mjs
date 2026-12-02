@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * i18n-sync: find missing __() keys, detect orphans, and optionally auto-translate via LibreTranslate (docker).
+ * i18n-sync: find missing __() keys, detect orphans, and optionally auto-translate via LIBRETRANSLATE_URL.
  *
  * Usage:
  *   node scripts/i18n-sync.mjs                  # dry-run: list missing keys and orphans
@@ -8,7 +8,6 @@
  *   node scripts/i18n-sync.mjs --cleanup-orphans # remove unused keys from lang files
  */
 
-import { execSync } from 'child_process';
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'fs';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -38,39 +37,10 @@ async function isLibreTranslateReady(url) {
 async function ensureLibreTranslate() {
   const url = resolveLtUrl();
   if (await isLibreTranslateReady(url)) {
-    return { url, startedContainer: false };
+    return url;
   }
 
-  console.log('⏳ LibreTranslate is not running. Starting container via docker compose...');
-  try {
-    execSync('docker compose up -d penglipuran-libretranslate', { stdio: 'inherit', cwd: ROOT });
-  } catch (err) {
-    throw new Error('Gagal menyalakan LibreTranslate. Pastikan Docker Desktop sedang aktif: ' + err.message);
-  }
-
-  process.stdout.write('⏳ Waiting for LibreTranslate models to load');
-  const maxWaitMs = 60000;
-  const start = Date.now();
-  while (Date.now() - start < maxWaitMs) {
-    if (await isLibreTranslateReady(url)) {
-      console.log('\n✓ LibreTranslate is ready!\n');
-      return { url, startedContainer: true };
-    }
-    process.stdout.write('.');
-    await new Promise(r => setTimeout(r, 2000));
-  }
-
-  throw new Error('\n✗ Timeout (60s) menunggu LibreTranslate siap.');
-}
-
-function stopLibreTranslate() {
-  console.log('\n⏳ Stopping LibreTranslate container to free system resources...');
-  try {
-    execSync('docker compose stop penglipuran-libretranslate', { stdio: 'inherit', cwd: ROOT });
-    console.log('✓ LibreTranslate stopped successfully.\n');
-  } catch (err) {
-    console.warn('⚠ Could not stop LibreTranslate automatically:', err.message);
-  }
+  throw new Error(`LibreTranslate belum siap di ${url}. Jalankan layanan terlebih dahulu dan atur LIBRETRANSLATE_URL ke alamat yang dapat diakses.`);
 }
 
 const WRITE = process.argv.includes('--write');
@@ -261,11 +231,8 @@ if (missing.length === 0) {
   process.exit(0);
 }
 
-let startedContainer = false;
 try {
-  const ready = await ensureLibreTranslate();
-  startedContainer = ready.startedContainer;
-  LT_URL = ready.url;
+  LT_URL = await ensureLibreTranslate();
 
   console.log(`\nTranslating ${missing.length} missing key(s) via ${LT_URL}...\n`);
 
@@ -296,8 +263,4 @@ try {
 } catch (err) {
   console.error(`\n✗ Error: ${err.message}\n`);
   process.exit(1);
-} finally {
-  if (startedContainer) {
-    stopLibreTranslate();
-  }
 }

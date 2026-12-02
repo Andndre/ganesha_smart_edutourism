@@ -16,10 +16,8 @@ jobs:
         run: |
           sh -n docker-entrypoint.sh
           shellcheck docker-entrypoint.sh
-      - name: Validate development Compose
-        run: |
-          cp .env.example .env
-          docker compose --profile '*' config --quiet
+      - name: Test translation CLI
+        run: node --test tests/Unit/i18n-sync.test.mjs
       - name: Build production image and validate FrankenPHP configuration
         run: |
           docker build --load -t penglipuran-ci .
