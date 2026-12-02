@@ -4,11 +4,5 @@
         "cmd",
         "/c",
         "php"
-    ],
-    "yaml.customTags": [
-        "!reset scalar",
-        "!reset sequence",
-        "!override mapping",
-        "!override sequence"
     ]
 }

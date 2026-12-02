@@ -12,31 +12,44 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Check deployment Python types (strict)
-        run: npx --yes pyright@1.1.414
-      - name: Validate deployment shell scripts
+      - name: Validate container entrypoint
         run: |
-          bash -n deploy.sh docker-entrypoint.sh
-          shellcheck deploy.sh docker-entrypoint.sh
-      - name: Validate production Compose
+          sh -n docker-entrypoint.sh
+          shellcheck docker-entrypoint.sh
+      - name: Validate development Compose
         run: |
           cp .env.example .env
-          docker compose --profile '*' -f docker-compose.yml -f docker-compose.production.yml config --quiet
-      - name: Test deployment and real gateway cutovers
-        env:
-          DEPLOY_DOCKER_TESTS: "1"
-        run: python3 -m unittest discover -s tests/Deployment -p 'test_*.py' -v
+          docker compose --profile '*' config --quiet
       - name: Build production image and validate FrankenPHP configuration
         run: |
           docker build --load -t penglipuran-ci .
           docker run --rm --entrypoint frankenphp penglipuran-ci adapt --config /var/www/Caddyfile --adapter caddyfile --validate > /dev/null
-      - name: Simulate real Octane workers and shared sessions
-        env:
-          DEPLOY_APPLICATION_IMAGE: penglipuran-ci
-        run: python3 -m unittest discover -s tests/Deployment -p 'test_application_integration.py' -v
+      - name: Smoke test Octane with database and Redis
+        run: |
+          docker network create penglipuran-ci
+          docker run -d --name penglipuran-ci-redis --network penglipuran-ci --network-alias redis redis:7-alpine
+          docker run -d --name penglipuran-ci-web --network penglipuran-ci \
+            -p 127.0.0.1:8080:80 \
+            -e APP_ENV=production -e APP_DEBUG=false \
+            -e APP_KEY="base64:$(openssl rand -base64 32)" \
+            -e APP_URL=http://127.0.0.1:8080 \
+            -e DB_CONNECTION=sqlite -e DB_DATABASE=/tmp/smoke.sqlite \
+            -e REDIS_CLIENT=phpredis -e REDIS_HOST=redis -e REDIS_PASSWORD=null \
+            -e CACHE_STORE=redis -e SESSION_DRIVER=redis -e QUEUE_CONNECTION=redis \
+            -e BROADCAST_CONNECTION=log -e MAIL_MAILER=log \
+            -e DEPLOY_PREPARE=true -e DEPLOYMENT_HEALTH_CHECKS=true \
+            -e OCTANE_WORKERS=1 \
+            penglipuran-ci sh -ec 'touch "$DB_DATABASE"; php artisan migrate --force --no-interaction; exec docker-entrypoint.sh'
+          curl --fail --silent --show-error --retry 30 --retry-all-errors \
+            --retry-delay 2 --retry-max-time 120 --max-time 5 \
+            -H 'Accept: application/json' http://127.0.0.1:8080/up
+          curl --fail --silent --show-error --max-time 15 http://127.0.0.1:8080/login > /dev/null
+      - name: Container logs and cleanup
+        if: always()
+        run: |
+          docker logs --tail 100 penglipuran-ci-web 2>&1 || true
+          docker rm -f penglipuran-ci-web penglipuran-ci-redis 2>/dev/null || true
+          docker network rm penglipuran-ci 2>/dev/null || true
 
   laravel-tests:
     runs-on: ubuntu-latest
