@@ -562,4 +562,4 @@ lang/
 ## Referensi Desain
 
 Lihat [`DESIGN.md`](DESIGN.md) untuk panduan UI/UX lengkap, komponen, dan aturan aksesibilitas.
-Lihat [`DEPLOY.md`](DEPLOY.md) untuk panduan deployment ke produksi (MySQL, Supervisor, Cron).
+Lihat [`DEPLOY.md`](DEPLOY.md) untuk panduan deployment produksi melalui Dokploy.

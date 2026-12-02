@@ -1,5 +1,0 @@
-{
-  "include": ["scripts/deploy.py", "tests/Deployment"],
-  "pythonVersion": "3.12",
-  "typeCheckingMode": "strict"
-}

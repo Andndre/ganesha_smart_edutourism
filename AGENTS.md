@@ -8,7 +8,7 @@
 
 - [`CLAUDE.md`](./CLAUDE.md) — detailed agent guidance: domain model, translation rules, caching patterns, AR/maps/payments, common issues.
 - [`README.md`](./README.md) — high-level product overview, feature list, stack table, setup steps (mostly in Indonesian).
-- [`DEPLOY.md`](./DEPLOY.md) — Docker Compose deployment guide for VPS/Hostinger (Indonesian).
+- [`DEPLOY.md`](./DEPLOY.md) — Dokploy production deployment and data preservation guide (Indonesian).
 - [`DESIGN.md`](./DESIGN.md) — mobile-first UI/UX constraints: color palette, typography, components (Indonesian).
 
 ---
@@ -413,63 +413,19 @@ Dusk tests are **not** currently run in CI.
 
 ## 9. Deployment & Infrastructure
 
-### Docker Compose (Recommended for Production)
+Production is managed by Dokploy. See [`DEPLOY.md`](./DEPLOY.md) for the current deployment configuration and data locations.
 
-`docker-compose.yml` defines:
+- **Applications:** `web` (Octane / FrankenPHP), `queue` (`queue:work`), and `reverb` (`reverb:start`) build the same repository using `Dockerfile`.
+- **Infrastructure:** a separate Dokploy Compose service manages MySQL, Redis, OpenRouteService, and LibreTranslate.
+- **Runtime files:** preserve `Dockerfile`, `docker-entrypoint.sh`, `Caddyfile`, and application readiness checks. Web uses `DEPLOY_PREPARE=true`; queue/Reverb use `false`.
+- **Migrations:** not automated by the current Dokploy configuration. Run `php /var/www/artisan migrate --force --no-interaction` once from the web terminal when required, with schema changes compatible with rolling deployments.
+- **Scheduler:** a Dokploy Scheduled Task on web runs `php /var/www/artisan schedule:run --no-interaction` every minute, timezone `Asia/Makassar`. Do not enable a second scheduler in host cron.
+- **Routing:** Traefik Dokploy handles HTTPS and forwards `/app` (including `/apps`) to Reverb. Web updates use Start First; queue/Reverb use Stop First.
+- **Persistent data:** existing production volumes are reused. ORS still bind-mounts `/var/www/wisata-penglipuran/openrouteservice/{config,files,graphs,logs}`. Do not delete those paths or run the local Compose stack against production data.
+- **Local development:** `docker-compose.yml` and `docker-compose.override.yml` remain available. Use separate local credentials and volumes.
+- **CI:** container build, entrypoint and Compose validation, Caddy validation, and an Octane smoke test with disposable SQLite/Redis data run alongside Laravel tests.
 
-| Service | Purpose |
-|---------|---------|
-| `penglipuran-app` | Laravel + Nginx (port `80` by default) |
-| `penglipuran-queue` | Queue worker (`queue:work`) |
-| `penglipuran-reverb` | WebSocket server (port `8081`) |
-| `penglipuran-db` | MySQL 8.0 (port `3306`) |
-| `penglipuran-redis` | Redis 7 (port `6379`) |
-| `penglipuran-ors` | OpenRouteService (port `8080` mapped to container `8082`) |
-| `penglipuran-libretranslate` | LibreTranslate for admin auto-translate |
-| `penglipuran-pma` | phpMyAdmin |
-
-### Deployment Script
-
-```bash
-./deploy.sh        # pull branch, download Bali OSM extract, build images, migrate, optimize caches
-./deploy.sh --seed # same, plus seed the database
-```
-
-What `deploy.sh` does:
-
-1. Pulls latest code from the current Git branch.
-2. Downloads the Bali OSM PBF for OpenRouteService if missing.
-3. Builds and starts Docker Compose services.
-4. Waits for MySQL.
-5. Generates `APP_KEY` if empty.
-6. Runs migrations (`--force`).
-7. Optionally seeds the database.
-8. Caches config, routes, and views.
-
-### Local OpenRouteService (Non-Docker)
-
-```bash
-./start-ors.sh   # wait ~2 minutes for graph build
-./stop-ors.sh
-```
-
-### Scheduled Tasks
-
-`routes/console.php` registers:
-
-- `app:update-weather` — every 10 minutes.
-- `events:send-reminders` — every minute.
-- `app:cleanup-tus` — daily.
-
-In production, run `php artisan schedule:run` every minute via cron or use the Docker `penglipuran-app` container's scheduler.
-
-### Reverse Proxy / HTTPS
-
-The compose file includes Traefik labels by default and comments out host port bindings, assuming an external Traefik reverse proxy. `DEPLOY.md` explains how to enable Hostinger Traefik for automatic Let's Encrypt SSL. For local sharing, `composer share` uses Cloudflare Tunnel.
-
-### Multi-Environment on One VPS
-
-Use distinct `COMPOSE_PROJECT_NAME` values in `.env` for each clone (e.g., `penglipuran-prod` vs `penglipuran-dev`). Docker will isolate containers, networks, and volumes. See `DEPLOY.md` for port and domain separation guidelines.
+For non-Docker local ORS, use `./start-ors.sh` and `./stop-ors.sh`.
 
 ---
 
@@ -524,7 +480,7 @@ Key variables from `.env.example`:
 | `routes/console.php` | Scheduled Artisan commands |
 | `app/helpers.php` | Global helper functions |
 | `scripts/i18n-sync.mjs` | UI string sync / auto-translate |
-| `docker-compose.yml` / `deploy.sh` | Production deployment |
+| `Dockerfile` / `docker-entrypoint.sh` / `DEPLOY.md` | Dokploy production deployment |
 | `CLAUDE.md` | Deep agent guidance on domain model and patterns |
 
 ===
