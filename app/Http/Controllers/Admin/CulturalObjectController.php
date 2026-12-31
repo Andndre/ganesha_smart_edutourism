@@ -362,7 +362,7 @@ class CulturalObjectController extends Controller
     /**
      * Import cultural objects from an uploaded XLSX file (with optional GLB/USDZ batch assets).
      */
-    public function importXlsx(ImportXlsxRequest $request): RedirectResponse
+    public function importXlsx(ImportXlsxRequest $request): RedirectResponse|JsonResponse
     {
         $request->validated();
 
@@ -595,11 +595,27 @@ class CulturalObjectController extends Controller
             }
 
             $missingAssets = array_values(array_unique($missingAssets));
-            $redirect = redirect()->route('admin.map-manager')->with('success', $message);
+            $warning = null;
             if ($missingAssets !== []) {
                 $preview = implode(', ', array_slice($missingAssets, 0, 5));
                 $extra = count($missingAssets) > 5 ? ' (+'.(count($missingAssets) - 5).' lainnya)' : '';
-                $redirect->with('warning', "File 3D berikut belum ada di unggahan batch ini (bisa diunggah di batch berikutnya atau lewat halaman Edit): {$preview}{$extra}");
+                $warning = "File 3D berikut belum ada di unggahan batch ini (bisa diunggah di batch berikutnya atau lewat halaman Edit): {$preview}{$extra}";
+            }
+
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'status' => 'success',
+                    'message' => $message,
+                    'warning' => $warning,
+                    'imported_count' => $importedCount,
+                    'attached_assets' => $attachedAssets,
+                    'missing_assets' => $missingAssets,
+                ]);
+            }
+
+            $redirect = redirect()->route('admin.map-manager')->with('success', $message);
+            if ($warning !== null) {
+                $redirect->with('warning', $warning);
             }
 
             return $redirect;
@@ -607,7 +623,15 @@ class CulturalObjectController extends Controller
         } catch (\Throwable $e) {
             $this->cleaner->deleteUnused($newPaths);
 
-            return redirect()->route('admin.map-manager')->with('error', __('Gagal mengimport data Excel: :error', ['error' => $e->getMessage()]));
+            $errorMessage = __('Gagal mengimport data Excel: :error', ['error' => $e->getMessage()]);
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => $errorMessage,
+                ], 422);
+            }
+
+            return redirect()->route('admin.map-manager')->with('error', $errorMessage);
         }
     }
 }

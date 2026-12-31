@@ -347,6 +347,35 @@ class AdminCulturalObjectImportTest extends TestCase
         }
     }
 
+    /**
+     * Test JSON response mode used by the XHR progress bar uploader.
+     */
+    public function test_import_xlsx_returns_json_when_requested(): void
+    {
+        Storage::fake('public');
+
+        $uploadedFile = $this->makeTempXlsx([
+            ['Objek JSON', 'JSON Object', 'pawongan', 'Singkat', 'Short', 'Desc', 'Desc', '', '', 'Y', '', '', '', 'monumen', '', 'N', 'missing_v1.glb', ''],
+        ]);
+
+        try {
+            $response = $this->actingAs($this->adminUser)
+                ->postJson(route('admin.cultural-objects.import-xlsx'), [
+                    'file' => $uploadedFile,
+                ]);
+
+            $response->assertOk()
+                ->assertJson([
+                    'status' => 'success',
+                    'imported_count' => 1,
+                    'attached_assets' => 0,
+                    'missing_assets' => ['missing_v1.glb'],
+                ]);
+        } finally {
+            @unlink($uploadedFile->getRealPath());
+        }
+    }
+
     /** @param list<list<string>> $dataRows */
     private function makeTempXlsx(array $dataRows): UploadedFile
     {
