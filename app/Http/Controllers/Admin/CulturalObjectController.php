@@ -277,6 +277,11 @@ class CulturalObjectController extends Controller
             'Catatan Aksesibilitas (ID)',
             'Catatan Aksesibilitas (EN)',
             'Marker ID (Opsional)',
+            'Jenis Tempat (Opsional)',
+            'Objek Induk (Nama ID/EN/Slug, Opsional)',
+            'Komponen Detail (Y/N, Opsional)',
+            'File GLB (Opsional)',
+            'File USDZ (Opsional)',
         ];
 
         // Write headers
@@ -300,6 +305,11 @@ class CulturalObjectController extends Controller
             'Akses jalan datar ramah kursi roda.',
             'Flat road access, wheelchair friendly.',
             'MARKER_PURA_01',
+            'pura',
+            '',
+            'N',
+            'penataran_gapura_only_v1.glb',
+            'penataran_gapura_only_v1.usdz',
         ];
 
         foreach ($sampleRow as $colIndex => $value) {
@@ -313,25 +323,30 @@ class CulturalObjectController extends Controller
             $sheet->getColumnDimension($colLetter)->setAutoSize(true);
         }
 
-        // Write instructions to the right (Column O)
-        $sheet->setCellValue('O1', 'PETUNJUK PENGISIAN IMPORT EXCEL');
-        $sheet->getStyle('O1')->getFont()->setBold(true)->setSize(11);
+        // Write instructions to the right (Column T)
+        $sheet->setCellValue('T1', 'PETUNJUK PENGISIAN IMPORT EXCEL');
+        $sheet->getStyle('T1')->getFont()->setBold(true)->setSize(11);
 
+        $placeTypesList = implode(', ', array_keys(CulturalObject::PLACE_TYPES));
         $instructions = [
             '1. Kolom Nama (ID) & (EN) wajib diisi.',
-            '2. Kolom Kategori hanya menerima nilai: parahyangan (Hub. Tuhan), pawongan (Hub. Manusia), atau palemahan (Hub. Alam).',
-            '3. Latitude & Longitude harus berupa angka koordinat desimal (contoh: -8.43169, 115.35246).',
-            '4. Akses Disabilitas diisi dengan "Y" (Ya) atau "N" (Tidak).',
-            '5. Catatan Aksesibilitas menjelaskan detail kemudahan akses (contoh: Pintu masuk landai, ramah kursi roda).',
-            '6. Marker ID (Opsional) diisi jika lokasi ini terhubung dengan Augmented Reality (AR) marker.',
-            '7. Berkas media biner (seperti gambar, file 3D GLB/USDZ, audio) diunggah manual setelah import selesai via tombol edit.',
+            '2. Kolom Kategori wajib salah satu: parahyangan, pawongan, atau palemahan (tidak peka huruf besar/kecil).',
+            '3. Deskripsi Singkat (ID/EN) maksimal 255 karakter agar sesuai validasi form edit.',
+            '4. Latitude & Longitude berupa angka desimal (contoh: -8.43169, 115.35246).',
+            '5. Akses Disabilitas diisi "Y" (Ya) atau "N" (Tidak).',
+            '6. Marker ID (Opsional) harus unik jika diisi.',
+            '7. Jenis Tempat (Opsional): '.$placeTypesList.'.',
+            '8. Objek Induk (Opsional): isi Nama ID, Nama EN, atau slug objek root (bisa juga objek root yang ada di baris sebelumnya).',
+            '9. Komponen Detail (Opsional): isi "Y" untuk menandai is_detail (pin hanya muncul saat zoom dekat).',
+            '10. File GLB & USDZ (Opsional): isi nama file saja (contoh: join_bale_banjar_v1.glb), lalu pilih file-file tersebut di input File 3D saat mengunggah.',
+            '11. Jika total ukuran file 3D besar, unggah bertahap: ulangi import Excel yang sama dengan sisa file 3D.',
         ];
 
         foreach ($instructions as $idx => $inst) {
-            $sheet->setCellValue('O'.($idx + 2), $inst);
+            $sheet->setCellValue('T'.($idx + 2), $inst);
         }
 
-        $sheet->getColumnDimension('O')->setAutoSize(true);
+        $sheet->getColumnDimension('T')->setAutoSize(true);
 
         $writer = new Xlsx($spreadsheet);
         $fileName = 'template_import_objek_budaya.xlsx';
@@ -345,11 +360,23 @@ class CulturalObjectController extends Controller
     }
 
     /**
-     * Import cultural objects from an uploaded XLSX file.
+     * Import cultural objects from an uploaded XLSX file (with optional GLB/USDZ batch assets).
      */
     public function importXlsx(ImportXlsxRequest $request): RedirectResponse
     {
-        $validated = $request->validated();
+        $request->validated();
+
+        $uploadedAssets = [];
+        foreach ($request->file('assets', []) as $asset) {
+            $key = mb_strtolower(basename($asset->getClientOriginalName()));
+            $uploadedAssets[$key] = $asset;
+        }
+
+        $newPaths = [];
+        $oldPaths = [];
+        $importedCount = 0;
+        $attachedAssets = 0;
+        $missingAssets = [];
 
         try {
             $file = $request->file('file');
@@ -357,88 +384,229 @@ class CulturalObjectController extends Controller
             $worksheet = $spreadsheet->getActiveSheet();
             $rows = $worksheet->toArray();
 
-            $importedCount = 0;
+            $validCategories = ['parahyangan', 'pawongan', 'palemahan'];
+            $validPlaceTypes = array_keys(CulturalObject::PLACE_TYPES);
 
-            foreach ($rows as $index => $row) {
-                if ($index === 0) {
-                    continue; // Skip header row
-                }
+            DB::transaction(function () use (
+                $rows,
+                $validCategories,
+                $validPlaceTypes,
+                $uploadedAssets,
+                &$newPaths,
+                &$oldPaths,
+                &$importedCount,
+                &$attachedAssets,
+                &$missingAssets,
+            ): void {
+                $seenMarkers = [];
 
-                // Check if the row is empty (specifically name columns)
-                if (empty($row[0]) || empty($row[1])) {
-                    continue;
-                }
+                foreach ($rows as $index => $row) {
+                    if ($index === 0) {
+                        continue; // Skip header row
+                    }
 
-                $nameId = trim($row[0]);
-                $nameEn = trim($row[1]);
-                $category = trim($row[2] ?? 'parahyangan');
+                    $rowNumber = $index + 1;
 
-                // Validate category
-                if (! in_array($category, ['parahyangan', 'pawongan', 'palemahan'])) {
-                    $category = 'parahyangan';
-                }
+                    // Skip completely empty rows
+                    $nameId = trim((string) ($row[0] ?? ''));
+                    $nameEn = trim((string) ($row[1] ?? ''));
+                    if ($nameId === '' && $nameEn === '') {
+                        continue;
+                    }
+                    if ($nameId === '' || $nameEn === '') {
+                        throw new \RuntimeException("Baris {$rowNumber}: Nama (ID) dan Nama (EN) wajib diisi.");
+                    }
 
-                $shortDescId = trim($row[3] ?? '');
-                $shortDescEn = trim($row[4] ?? $shortDescId);
+                    $category = mb_strtolower(trim((string) ($row[2] ?? '')));
+                    if (! in_array($category, $validCategories, true)) {
+                        throw new \RuntimeException("Baris {$rowNumber}: Kategori '{$row[2]}' tidak valid. Gunakan: parahyangan, pawongan, atau palemahan.");
+                    }
 
-                $descId = trim($row[5] ?? '');
-                $descEn = trim($row[6] ?? $descId);
+                    $shortDescId = trim((string) ($row[3] ?? ''));
+                    $shortDescEn = trim((string) ($row[4] ?? ''));
+                    if ($shortDescEn === '') {
+                        $shortDescEn = $shortDescId;
+                    }
+                    if (mb_strlen($shortDescId) > 255 || mb_strlen($shortDescEn) > 255) {
+                        throw new \RuntimeException("Baris {$rowNumber}: Deskripsi Singkat (ID/EN) melebihi batas 255 karakter.");
+                    }
 
-                $latitude = is_numeric($row[7]) ? (float) $row[7] : config('services.penglipuran.latitude');
-                $longitude = is_numeric($row[8]) ? (float) $row[8] : config('services.penglipuran.longitude');
+                    $descId = trim((string) ($row[5] ?? ''));
+                    $descEn = trim((string) ($row[6] ?? ''));
+                    if ($descEn === '') {
+                        $descEn = $descId;
+                    }
 
-                $isAccessible = in_array(strtoupper(trim($row[9] ?? '')), ['Y', 'YES', '1', 'TRUE']);
+                    $latitude = is_numeric($row[7] ?? null) ? (float) $row[7] : (float) config('services.penglipuran.latitude');
+                    $longitude = is_numeric($row[8] ?? null) ? (float) $row[8] : (float) config('services.penglipuran.longitude');
 
-                $accNotesId = trim($row[10] ?? 'Akses jalan datar ramah kursi roda dan stroller bayi.');
-                $accNotesEn = trim($row[11] ?? 'Flat road access, friendly for wheelchairs and baby strollers.');
+                    $isAccessible = in_array(strtoupper(trim((string) ($row[9] ?? ''))), ['Y', 'YES', '1', 'TRUE'], true);
 
-                $markerId = trim($row[12] ?? '');
+                    $accNotesId = trim((string) ($row[10] ?? ''));
+                    if ($accNotesId === '') {
+                        $accNotesId = 'Akses jalan datar ramah kursi roda dan stroller bayi.';
+                    }
+                    $accNotesEn = trim((string) ($row[11] ?? ''));
+                    if ($accNotesEn === '') {
+                        $accNotesEn = 'Flat road access, friendly for wheelchairs and baby strollers.';
+                    }
 
-                $slug = Str::slug($nameEn);
+                    $markerId = trim((string) ($row[12] ?? ''));
+                    if ($markerId !== '') {
+                        $markerKey = mb_strtolower($markerId);
+                        if (isset($seenMarkers[$markerKey])) {
+                            throw new \RuntimeException("Baris {$rowNumber}: Marker ID '{$markerId}' duplikat dengan baris {$seenMarkers[$markerKey]}.");
+                        }
+                        $seenMarkers[$markerKey] = $rowNumber;
+                    }
 
-                // Create or update CulturalObject
-                $culturalObject = CulturalObject::updateOrCreate(
-                    ['slug' => $slug],
-                    [
+                    // Optional newer columns (N-R)
+                    $placeType = mb_strtolower(trim((string) ($row[13] ?? '')));
+                    if ($placeType !== '' && ! in_array($placeType, $validPlaceTypes, true)) {
+                        throw new \RuntimeException("Baris {$rowNumber}: Jenis Tempat '{$row[13]}' tidak valid. Pilihan: ".implode(', ', $validPlaceTypes).'.');
+                    }
+
+                    $parentLookup = trim((string) ($row[14] ?? ''));
+                    $parentId = null;
+                    if ($parentLookup !== '') {
+                        $parentNeedle = mb_strtolower($parentLookup);
+                        $grammar = DB::query()->getGrammar();
+                        $parent = CulturalObject::roots()
+                            ->where(function ($q) use ($parentNeedle, $grammar): void {
+                                $q->where('slug', Str::slug($parentNeedle))
+                                    ->orWhereRaw('LOWER('.$grammar->wrap('name->id').') = ?', [$parentNeedle])
+                                    ->orWhereRaw('LOWER('.$grammar->wrap('name->en').') = ?', [$parentNeedle]);
+                            })
+                            ->first();
+                        if (! $parent) {
+                            throw new \RuntimeException("Baris {$rowNumber}: Objek Induk '{$parentLookup}' tidak ditemukan sebagai objek root.");
+                        }
+                        $parentId = $parent->id;
+                    }
+
+                    $isDetailRaw = strtoupper(trim((string) ($row[15] ?? '')));
+                    $hasIsDetailCol = array_key_exists(15, $row) && trim((string) ($row[15] ?? '')) !== '';
+                    $isDetail = $hasIsDetailCol
+                        ? in_array($isDetailRaw, ['Y', 'YES', '1', 'TRUE'], true)
+                        : null;
+
+                    $glbFilename = trim((string) ($row[16] ?? ''));
+                    $usdzFilename = trim((string) ($row[17] ?? ''));
+
+                    $slug = Str::slug($nameEn);
+                    $objectData = [
                         'name' => ['id' => $nameId, 'en' => $nameEn],
                         'category' => $category,
                         'short_description' => ['id' => $shortDescId, 'en' => $shortDescEn],
                         'description' => ['id' => $descId, 'en' => $descEn],
-                    ]
-                );
+                    ];
+                    if ($placeType !== '') {
+                        $objectData['place_type'] = $placeType;
+                    }
+                    if ($parentLookup !== '') {
+                        $objectData['parent_id'] = $parentId;
+                    }
+                    if ($isDetail !== null) {
+                        $objectData['is_detail'] = $isDetail;
+                    }
 
-                // Create or update MapLocation
-                $culturalObject->mapLocation()->updateOrCreate(
-                    [],
-                    [
-                        'name' => $nameId,
-                        'category' => 'cultural',
-                        'latitude' => $latitude,
-                        'longitude' => $longitude,
-                        'is_accessible' => $isAccessible,
-                        'accessibility_notes' => ['id' => $accNotesId, 'en' => $accNotesEn],
-                    ]
-                );
+                    $culturalObject = CulturalObject::updateOrCreate(['slug' => $slug], $objectData);
 
-                // If marker ID is provided, create/link ArModel
-                if (! empty($markerId)) {
-                    ArModel::updateOrCreate(
-                        ['cultural_object_id' => $culturalObject->id],
+                    // Create or update MapLocation
+                    $culturalObject->mapLocation()->updateOrCreate(
+                        [],
                         [
-                            'ar_marker_id' => $markerId,
+                            'name' => $nameId,
+                            'category' => 'cultural',
+                            'latitude' => $latitude,
+                            'longitude' => $longitude,
+                            'is_accessible' => $isAccessible,
+                            'accessibility_notes' => ['id' => $accNotesId, 'en' => $accNotesEn],
                         ]
                     );
+
+                    // Check marker conflict against other objects
+                    if ($markerId !== '') {
+                        $markerConflict = ArModel::where('ar_marker_id', $markerId)
+                            ->where('cultural_object_id', '!=', $culturalObject->id)
+                            ->exists();
+                        if ($markerConflict) {
+                            throw new \RuntimeException("Baris {$rowNumber}: Marker ID '{$markerId}' sudah dipakai oleh objek budaya lain.");
+                        }
+                    }
+
+                    // Resolve uploaded 3D assets (GLB/USDZ) by filename
+                    $matchedGlb = null;
+                    if ($glbFilename !== '') {
+                        $glbKey = mb_strtolower(basename($glbFilename));
+                        if (isset($uploadedAssets[$glbKey])) {
+                            $matchedGlb = $uploadedAssets[$glbKey];
+                        } elseif (! $culturalObject->arModel?->model_3d_path) {
+                            $missingAssets[] = $glbFilename;
+                        }
+                    }
+
+                    $matchedUsdz = null;
+                    if ($usdzFilename !== '') {
+                        $usdzKey = mb_strtolower(basename($usdzFilename));
+                        if (isset($uploadedAssets[$usdzKey])) {
+                            $matchedUsdz = $uploadedAssets[$usdzKey];
+                        } elseif (! $culturalObject->arModel?->model_3d_usdz_path) {
+                            $missingAssets[] = $usdzFilename;
+                        }
+                    }
+
+                    // Create/update ArModel only when we have a marker or a 3D file
+                    if ($markerId !== '' || $matchedGlb !== null || $matchedUsdz !== null) {
+                        $arModel = ArModel::firstOrNew(['cultural_object_id' => $culturalObject->id]);
+                        if ($markerId !== '') {
+                            $arModel->ar_marker_id = $markerId;
+                        }
+                        if ($matchedGlb !== null) {
+                            $path = $matchedGlb->storeAs('models', Str::uuid().'.glb', 'public');
+                            $newPaths[] = $path;
+                            $oldPaths[] = $arModel->model_3d_path;
+                            $arModel->model_3d_path = $path;
+                            $attachedAssets++;
+                        }
+                        if ($matchedUsdz !== null) {
+                            $path = $matchedUsdz->storeAs('models_usdz', Str::uuid().'.usdz', 'public');
+                            $newPaths[] = $path;
+                            $oldPaths[] = $arModel->model_3d_usdz_path;
+                            $arModel->model_3d_usdz_path = $path;
+                            $attachedAssets++;
+                        }
+                        $arModel->save();
+                    }
+
+                    $importedCount++;
                 }
 
-                $importedCount++;
+                DB::afterCommit(fn () => $this->cleaner->deleteUnused($oldPaths));
+            });
+
+            if (Cache::supportsTags()) {
+                Cache::tags(['cultural'])->flush();
             }
 
-            // Clear cache to reflect new locations
-            Cache::tags(['cultural'])->flush();
+            $message = __(':count objek budaya berhasil di-import.', ['count' => $importedCount]);
+            if ($attachedAssets > 0) {
+                $message .= ' '.__(':count file 3D (GLB/USDZ) berhasil diunggah.', ['count' => $attachedAssets]);
+            }
 
-            return redirect()->route('admin.map-manager')->with('success', __(':count objek budaya berhasil di-import.', ['count' => $importedCount]));
+            $missingAssets = array_values(array_unique($missingAssets));
+            $redirect = redirect()->route('admin.map-manager')->with('success', $message);
+            if ($missingAssets !== []) {
+                $preview = implode(', ', array_slice($missingAssets, 0, 5));
+                $extra = count($missingAssets) > 5 ? ' (+'.(count($missingAssets) - 5).' lainnya)' : '';
+                $redirect->with('warning', "File 3D berikut belum ada di unggahan batch ini (bisa diunggah di batch berikutnya atau lewat halaman Edit): {$preview}{$extra}");
+            }
 
-        } catch (\Exception $e) {
+            return $redirect;
+
+        } catch (\Throwable $e) {
+            $this->cleaner->deleteUnused($newPaths);
+
             return redirect()->route('admin.map-manager')->with('error', __('Gagal mengimport data Excel: :error', ['error' => $e->getMessage()]));
         }
     }

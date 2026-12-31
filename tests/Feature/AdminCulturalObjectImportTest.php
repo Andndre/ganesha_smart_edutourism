@@ -189,4 +189,196 @@ class AdminCulturalObjectImportTest extends TestCase
 
         $response->assertSessionHasErrors(['file']);
     }
+
+    /**
+     * Test importing XLSX with extended columns (place_type, parent, is_detail) and GLB/USDZ assets.
+     */
+    public function test_admin_can_import_xlsx_with_glb_usdz_and_extended_columns(): void
+    {
+        Storage::fake('public');
+
+        $parent = CulturalObject::create([
+            'name' => ['id' => 'Taman Makam Pahlawan', 'en' => 'Heroes Cemetery'],
+            'slug' => 'heroes-cemetery',
+            'category' => 'pawongan',
+            'place_type' => 'monumen',
+            'short_description' => ['id' => 'Area makam', 'en' => 'Cemetery area'],
+            'description' => ['id' => 'Deskripsi', 'en' => 'Description'],
+        ]);
+
+        $uploadedFile = $this->makeTempXlsx([
+            [
+                'Makam Kapten Mudita', 'Grave of Captain Mudita', 'Pawongan',
+                'Makam pahlawan', 'Grave of hero',
+                'Detail makam kapten', 'Captain grave detail',
+                '-8.4317', '115.3525', 'Y',
+                'Datar', 'Flat', 'AR_MAKAM_KAPTEN',
+                'monumen', 'Taman Makam Pahlawan', 'Y',
+                'kapten_v1.glb', 'kapten_v1.usdz',
+            ],
+        ]);
+
+        $glb = UploadedFile::fake()->create('kapten_v1.glb', 500, 'model/gltf-binary');
+        $usdz = UploadedFile::fake()->create('kapten_v1.usdz', 1000, 'model/vnd.usdz+zip');
+
+        try {
+            $response = $this->actingAs($this->adminUser)
+                ->post(route('admin.cultural-objects.import-xlsx'), [
+                    'file' => $uploadedFile,
+                    'assets' => [$glb, $usdz],
+                ]);
+
+            $response->assertRedirect(route('admin.map-manager'));
+            $response->assertSessionHas('success');
+            $response->assertSessionMissing('warning');
+
+            $object = CulturalObject::where('slug', 'grave-of-captain-mudita')->firstOrFail();
+            $this->assertEquals('pawongan', $object->category);
+            $this->assertEquals('monumen', $object->place_type);
+            $this->assertEquals($parent->id, $object->parent_id);
+            $this->assertTrue($object->is_detail);
+
+            $arModel = $object->arModel()->firstOrFail();
+            $this->assertEquals('AR_MAKAM_KAPTEN', $arModel->ar_marker_id);
+            $this->assertNotNull($arModel->model_3d_path);
+            $this->assertNotNull($arModel->model_3d_usdz_path);
+            Storage::disk('public')->assertExists($arModel->model_3d_path);
+            Storage::disk('public')->assertExists($arModel->model_3d_usdz_path);
+        } finally {
+            @unlink($uploadedFile->getRealPath());
+        }
+    }
+
+    /**
+     * Test invalid category fails loudly and rolls back earlier rows.
+     */
+    public function test_invalid_category_rolls_back_entire_import(): void
+    {
+        Storage::fake('public');
+
+        $uploadedFile = $this->makeTempXlsx([
+            ['Objek Valid', 'Valid Object', 'pawongan', 'Singkat', 'Short', 'Desc', 'Desc', '', '', 'Y', '', '', ''],
+            ['Objek Salah', 'Invalid Object', 'salah_kategori', 'Singkat', 'Short', 'Desc', 'Desc', '', '', 'Y', '', '', ''],
+        ]);
+
+        try {
+            $response = $this->actingAs($this->adminUser)
+                ->post(route('admin.cultural-objects.import-xlsx'), [
+                    'file' => $uploadedFile,
+                ]);
+
+            $response->assertRedirect(route('admin.map-manager'));
+            $response->assertSessionHas('error');
+            $this->assertDatabaseMissing('cultural_objects', ['slug' => 'valid-object']);
+            $this->assertDatabaseMissing('cultural_objects', ['slug' => 'invalid-object']);
+        } finally {
+            @unlink($uploadedFile->getRealPath());
+        }
+    }
+
+    /**
+     * Test short description over 255 characters fails cleanly.
+     */
+    public function test_short_description_over_255_chars_rolls_back_import(): void
+    {
+        $uploadedFile = $this->makeTempXlsx([
+            ['Objek Panjang', 'Long Object', 'parahyangan', str_repeat('a', 256), 'Short', 'Desc', 'Desc', '', '', 'Y', '', '', ''],
+        ]);
+
+        try {
+            $response = $this->actingAs($this->adminUser)
+                ->post(route('admin.cultural-objects.import-xlsx'), [
+                    'file' => $uploadedFile,
+                ]);
+
+            $response->assertRedirect(route('admin.map-manager'));
+            $response->assertSessionHas('error');
+            $this->assertDatabaseMissing('cultural_objects', ['slug' => 'long-object']);
+        } finally {
+            @unlink($uploadedFile->getRealPath());
+        }
+    }
+
+    /**
+     * Test duplicate marker IDs within the sheet roll back the entire import.
+     */
+    public function test_duplicate_marker_ids_roll_back_import(): void
+    {
+        $uploadedFile = $this->makeTempXlsx([
+            ['Objek Satu', 'Object One', 'pawongan', 'A', 'A', 'Desc', 'Desc', '', '', 'Y', '', '', 'DUP_MARKER'],
+            ['Objek Dua', 'Object Two', 'pawongan', 'B', 'B', 'Desc', 'Desc', '', '', 'Y', '', '', 'DUP_MARKER'],
+        ]);
+
+        try {
+            $response = $this->actingAs($this->adminUser)
+                ->post(route('admin.cultural-objects.import-xlsx'), [
+                    'file' => $uploadedFile,
+                ]);
+
+            $response->assertRedirect(route('admin.map-manager'));
+            $response->assertSessionHas('error');
+            $this->assertDatabaseMissing('cultural_objects', ['slug' => 'object-one']);
+            $this->assertDatabaseMissing('cultural_objects', ['slug' => 'object-two']);
+        } finally {
+            @unlink($uploadedFile->getRealPath());
+        }
+    }
+
+    /**
+     * Test invalid extension in assets[] fails validation.
+     */
+    public function test_invalid_3d_asset_extension_fails_validation(): void
+    {
+        $uploadedFile = $this->makeTempXlsx([
+            ['Objek Satu', 'Object One', 'pawongan', 'A', 'A', 'Desc', 'Desc', '', '', 'Y', '', '', ''],
+        ]);
+        $badAsset = UploadedFile::fake()->create('script.php', 10);
+
+        try {
+            $response = $this->actingAs($this->adminUser)
+                ->post(route('admin.cultural-objects.import-xlsx'), [
+                    'file' => $uploadedFile,
+                    'assets' => [$badAsset],
+                ]);
+
+            $response->assertSessionHasErrors(['assets.0']);
+        } finally {
+            @unlink($uploadedFile->getRealPath());
+        }
+    }
+
+    /** @param list<list<string>> $dataRows */
+    private function makeTempXlsx(array $dataRows): UploadedFile
+    {
+        $spreadsheet = new Spreadsheet;
+        $sheet = $spreadsheet->getActiveSheet();
+
+        $headers = [
+            'Nama (ID)', 'Nama (EN)', 'Kategori', 'Deskripsi Singkat (ID)', 'Deskripsi Singkat (EN)',
+            'Deskripsi Lengkap (ID)', 'Deskripsi Lengkap (EN)', 'Latitude', 'Longitude',
+            'Akses Disabilitas (Y/N)', 'Catatan Aksesibilitas (ID)', 'Catatan Aksesibilitas (EN)',
+            'Marker ID (Opsional)', 'Jenis Tempat (Opsional)', 'Objek Induk (Opsional)',
+            'Komponen Detail (Y/N, Opsional)', 'File GLB (Opsional)', 'File USDZ (Opsional)',
+        ];
+
+        foreach ($headers as $colIndex => $header) {
+            $sheet->setCellValue(Coordinate::stringFromColumnIndex($colIndex + 1).'1', $header);
+        }
+        foreach ($dataRows as $rIdx => $row) {
+            foreach ($row as $colIndex => $value) {
+                $sheet->setCellValue(Coordinate::stringFromColumnIndex($colIndex + 1).($rIdx + 2), $value);
+            }
+        }
+
+        $tempFile = tempnam(sys_get_temp_dir(), 'xlsx');
+        (new Xlsx($spreadsheet))->save($tempFile);
+
+        return new UploadedFile(
+            $tempFile,
+            'import_test.xlsx',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            null,
+            true
+        );
+    }
 }
