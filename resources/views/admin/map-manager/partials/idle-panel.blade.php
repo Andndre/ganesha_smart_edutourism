@@ -84,12 +84,12 @@
                     </div>
                 </div>
                 <div class="relative flex items-center justify-center rounded-xl border-2 border-dashed border-gray-200 bg-gray-50/50 p-3 hover:border-primary/50 transition-colors">
-                    <input type="file" name="assets[]" accept=".glb,.usdz" multiple
+                    <input type="file" name="assets[]" accept=".glb,.usdz,.webp,.jpg,.jpeg,.png,.gif" multiple
                         class="absolute inset-0 cursor-pointer opacity-0"
-                        onchange="const label = document.getElementById('import-assets-name'); const warn = document.getElementById('import-assets-warning'); if (!this.files.length) { label.textContent = 'Opsional: pilih file .glb / .usdz'; warn.classList.add('hidden'); return; } let total = 0; for (const f of this.files) total += f.size; const mb = (total / 1048576).toFixed(1); label.textContent = `${this.files.length} file 3D dipilih (${mb} MB)`; warn.classList.toggle('hidden', total <= 100 * 1048576 && this.files.length <= 19);" />
+                        onchange="const label = document.getElementById('import-assets-name'); const warn = document.getElementById('import-assets-warning'); if (!this.files.length) { label.textContent = 'Opsional: pilih file .glb / .usdz / foto'; warn.classList.add('hidden'); return; } let total = 0; for (const f of this.files) total += f.size; const mb = (total / 1048576).toFixed(1); label.textContent = `${this.files.length} file media dipilih (${mb} MB)`; warn.classList.toggle('hidden', total <= 100 * 1048576 && this.files.length <= 19);" />
                     <div class="text-center space-y-0.5">
-                        <span id="import-assets-name" class="block text-[11px] font-semibold text-gray-500">Opsional: pilih file .glb / .usdz</span>
-                        <span class="block text-[10px] text-gray-400">Nama file dicocokkan otomatis dengan kolom File GLB / USDZ</span>
+                        <span id="import-assets-name" class="block text-[11px] font-semibold text-gray-500">Opsional: pilih file .glb / .usdz / foto</span>
+                        <span class="block text-[10px] text-gray-400">Dicocokkan otomatis dengan kolom File GLB / USDZ / Foto</span>
                     </div>
                 </div>
                 <p id="import-assets-warning" class="hidden rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[10px] text-amber-800">

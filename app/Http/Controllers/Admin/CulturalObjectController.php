@@ -282,6 +282,7 @@ class CulturalObjectController extends Controller
             'Komponen Detail (Y/N, Opsional)',
             'File GLB (Opsional)',
             'File USDZ (Opsional)',
+            'File Foto (Opsional)',
         ];
 
         // Write headers
@@ -310,6 +311,7 @@ class CulturalObjectController extends Controller
             'N',
             'penataran_gapura_only_v1.glb',
             'penataran_gapura_only_v1.usdz',
+            'pura_penataran.webp',
         ];
 
         foreach ($sampleRow as $colIndex => $value) {
@@ -323,9 +325,9 @@ class CulturalObjectController extends Controller
             $sheet->getColumnDimension($colLetter)->setAutoSize(true);
         }
 
-        // Write instructions to the right (Column T)
-        $sheet->setCellValue('T1', 'PETUNJUK PENGISIAN IMPORT EXCEL');
-        $sheet->getStyle('T1')->getFont()->setBold(true)->setSize(11);
+        // Write instructions to the right (Column U)
+        $sheet->setCellValue('U1', 'PETUNJUK PENGISIAN IMPORT EXCEL');
+        $sheet->getStyle('U1')->getFont()->setBold(true)->setSize(11);
 
         $placeTypesList = implode(', ', array_keys(CulturalObject::PLACE_TYPES));
         $instructions = [
@@ -338,15 +340,15 @@ class CulturalObjectController extends Controller
             '7. Jenis Tempat (Opsional): '.$placeTypesList.'.',
             '8. Objek Induk (Opsional): isi Nama ID, Nama EN, atau slug objek root (bisa juga objek root yang ada di baris sebelumnya).',
             '9. Komponen Detail (Opsional): isi "Y" untuk menandai is_detail (pin hanya muncul saat zoom dekat).',
-            '10. File GLB & USDZ (Opsional): isi nama file saja (contoh: join_bale_banjar_v1.glb), lalu pilih file-file tersebut di input File 3D saat mengunggah.',
-            '11. Jika total ukuran file 3D besar, unggah bertahap: ulangi import Excel yang sama dengan sisa file 3D.',
+            '10. File GLB, USDZ & Foto (Opsional): isi nama file saja (bisa dipisah koma untuk beberapa foto), lalu pilih file tersebut di input media saat mengunggah.',
+            '11. Jika total ukuran file besar atau > 19 file, unggah bertahap dengan Excel yang sama.',
         ];
 
         foreach ($instructions as $idx => $inst) {
-            $sheet->setCellValue('T'.($idx + 2), $inst);
+            $sheet->setCellValue('U'.($idx + 2), $inst);
         }
 
-        $sheet->getColumnDimension('T')->setAutoSize(true);
+        $sheet->getColumnDimension('U')->setAutoSize(true);
 
         $writer = new Xlsx($spreadsheet);
         $fileName = 'template_import_objek_budaya.xlsx';
@@ -492,6 +494,7 @@ class CulturalObjectController extends Controller
 
                     $glbFilename = trim((string) ($row[16] ?? ''));
                     $usdzFilename = trim((string) ($row[17] ?? ''));
+                    $photoFilenames = array_values(array_filter(array_map('trim', explode(',', (string) ($row[18] ?? '')))));
 
                     $slug = Str::slug($nameEn);
                     $objectData = [
@@ -511,6 +514,30 @@ class CulturalObjectController extends Controller
                     }
 
                     $culturalObject = CulturalObject::updateOrCreate(['slug' => $slug], $objectData);
+
+                    // Attach matching historical photo(s) uploaded in assets[]
+                    if ($photoFilenames !== []) {
+                        $images = $culturalObject->historical_images ?? [];
+                        $imagesChanged = false;
+                        foreach ($photoFilenames as $photoName) {
+                            $photoKey = mb_strtolower(basename($photoName));
+                            if (isset($uploadedAssets[$photoKey])) {
+                                if (count($images) >= 20) {
+                                    throw new \RuntimeException("Baris {$rowNumber}: Maksimal 20 foto per objek.");
+                                }
+                                $path = app(ImageOptimizerService::class)->optimizeAndStore($uploadedAssets[$photoKey], 'images');
+                                $newPaths[] = $path;
+                                $images[] = $path;
+                                $imagesChanged = true;
+                                $attachedAssets++;
+                            } elseif ($images === []) {
+                                $missingAssets[] = $photoName;
+                            }
+                        }
+                        if ($imagesChanged) {
+                            $culturalObject->update(['historical_images' => $images]);
+                        }
+                    }
 
                     // Create or update MapLocation
                     $culturalObject->mapLocation()->updateOrCreate(
@@ -591,7 +618,7 @@ class CulturalObjectController extends Controller
 
             $message = __(':count objek budaya berhasil di-import.', ['count' => $importedCount]);
             if ($attachedAssets > 0) {
-                $message .= ' '.__(':count file 3D (GLB/USDZ) berhasil diunggah.', ['count' => $attachedAssets]);
+                $message .= ' '.__(':count file media (GLB/USDZ/Foto) berhasil diunggah.', ['count' => $attachedAssets]);
             }
 
             $missingAssets = array_values(array_unique($missingAssets));
@@ -599,7 +626,7 @@ class CulturalObjectController extends Controller
             if ($missingAssets !== []) {
                 $preview = implode(', ', array_slice($missingAssets, 0, 5));
                 $extra = count($missingAssets) > 5 ? ' (+'.(count($missingAssets) - 5).' lainnya)' : '';
-                $warning = "File 3D berikut belum ada di unggahan batch ini (bisa diunggah di batch berikutnya atau lewat halaman Edit): {$preview}{$extra}";
+                $warning = "File media berikut belum ada di unggahan batch ini (bisa diunggah di batch berikutnya atau lewat halaman Edit): {$preview}{$extra}";
             }
 
             if ($request->expectsJson()) {

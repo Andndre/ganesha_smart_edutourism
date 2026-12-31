@@ -214,18 +214,19 @@ class AdminCulturalObjectImportTest extends TestCase
                 '-8.4317', '115.3525', 'Y',
                 'Datar', 'Flat', 'AR_MAKAM_KAPTEN',
                 'monumen', 'Taman Makam Pahlawan', 'Y',
-                'kapten_v1.glb', 'kapten_v1.usdz',
+                'kapten_v1.glb', 'kapten_v1.usdz', 'kapten_mudita.png',
             ],
         ]);
 
         $glb = UploadedFile::fake()->create('kapten_v1.glb', 500, 'model/gltf-binary');
         $usdz = UploadedFile::fake()->create('kapten_v1.usdz', 1000, 'model/vnd.usdz+zip');
+        $photo = UploadedFile::fake()->image('kapten_mudita.png', 800, 800);
 
         try {
             $response = $this->actingAs($this->adminUser)
                 ->post(route('admin.cultural-objects.import-xlsx'), [
                     'file' => $uploadedFile,
-                    'assets' => [$glb, $usdz],
+                    'assets' => [$glb, $usdz, $photo],
                 ]);
 
             $response->assertRedirect(route('admin.map-manager'));
@@ -237,6 +238,8 @@ class AdminCulturalObjectImportTest extends TestCase
             $this->assertEquals('monumen', $object->place_type);
             $this->assertEquals($parent->id, $object->parent_id);
             $this->assertTrue($object->is_detail);
+            $this->assertCount(1, $object->historical_images ?? []);
+            Storage::disk('public')->assertExists($object->historical_images[0]);
 
             $arModel = $object->arModel()->firstOrFail();
             $this->assertEquals('AR_MAKAM_KAPTEN', $arModel->ar_marker_id);
@@ -388,6 +391,7 @@ class AdminCulturalObjectImportTest extends TestCase
             'Akses Disabilitas (Y/N)', 'Catatan Aksesibilitas (ID)', 'Catatan Aksesibilitas (EN)',
             'Marker ID (Opsional)', 'Jenis Tempat (Opsional)', 'Objek Induk (Opsional)',
             'Komponen Detail (Y/N, Opsional)', 'File GLB (Opsional)', 'File USDZ (Opsional)',
+            'File Foto (Opsional)',
         ];
 
         foreach ($headers as $colIndex => $header) {
